@@ -11,20 +11,39 @@
 #include <iostream>
 #include <math.h>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <random>
 #include <time.h>
 
 namespace RPU {
+
+namespace {
+std::mutex cpu_seed_mutex;
+std::optional<std::mt19937_64> cpu_seed_engine;
+
+unsigned int nextCpuSeed() {
+  std::lock_guard<std::mutex> lock(cpu_seed_mutex);
+  if (!cpu_seed_engine) {
+    return 0;
+  }
+  return std::uniform_int_distribution<unsigned int>(1)(*cpu_seed_engine);
+}
+} // namespace
+
+void setCpuManualSeed(unsigned long long seed) {
+  std::lock_guard<std::mutex> lock(cpu_seed_mutex);
+  cpu_seed_engine.emplace(seed);
+}
 
 /********************************************************/
 /* RealWorldRNG                                         */
 template <typename T> RealWorldRNG<T>::RealWorldRNG(unsigned int seed) { setSeed(seed); }
 
 template <typename T> void RealWorldRNG<T>::setSeed(unsigned int seed) {
-  if (!seed) {
+  seed_ = seed == 0 ? nextCpuSeed() : seed;
+  if (seed_ == 0) {
     seed_ = (unsigned int)std::chrono::high_resolution_clock::now().time_since_epoch().count();
-  } else {
-    seed_ = seed;
   }
   gen_ = std::unique_ptr<std::default_random_engine>(
       new std::default_random_engine((unsigned int)seed_));
@@ -49,7 +68,7 @@ template <typename T> RNG<T>::~RNG() {
 template <typename T> RNG<T>::RNG(const RNG<T> &other) {
   // do never copy random numbers. Just re-generate
   gauss_list_size_ = other.gauss_list_size_;
-  this->setSeed(other.seed_);
+  this->setSeed(other.manual_engine_ ? 0 : other.seed_);
 }
 
 // copy assignment
@@ -68,10 +87,19 @@ template <typename T> RNG<T> &RNG<T>::operator=(RNG<T> &&other) noexcept {
   other.gauss_numbers_list_ = nullptr;
   gauss_list_size_ = other.gauss_list_size_;
   seed_ = other.seed_;
+  manual_engine_ = std::move(other.manual_engine_);
   return *this;
 }
 
 template <typename T> void RNG<T>::randomizeSeed() {
+  if (const auto seed = nextCpuSeed()) {
+    seed_ = seed;
+    // Keep seeded tile draws independent of the process-wide C RNG.
+    manual_engine_ = std::make_unique<std::mt19937>(seed);
+    generateNewList();
+    return;
+  }
+
   unsigned int seed =
       (unsigned int)std::chrono::high_resolution_clock::now().time_since_epoch().count();
   srand(seed);
@@ -81,6 +109,7 @@ template <typename T> void RNG<T>::randomizeSeed() {
 }
 
 template <typename T> void RNG<T>::setSeed(unsigned int seed) {
+  manual_engine_.reset();
   seed_ = seed;
   if (seed == 0) {
     randomizeSeed();

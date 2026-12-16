@@ -18,6 +18,39 @@ Module                                  Notes
 :py:mod:`aihwkit.simulator.rpu_base`    Low-level bindings of the C++ simulator members
 ======================================  ========
 
+Reproducible simulation
+-----------------------
+
+To reproduce native simulator noise, seed AIHWKit and the other random
+number generators used by your experiment before constructing analog tiles:
+
+.. code-block:: python
+
+    import numpy as np
+    import torch
+    from aihwkit.simulator.rpu_base import manual_seed
+
+    seed = 42
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    manual_seed(seed)
+
+``manual_seed`` accepts integers from ``0`` through ``2**64 - 1``. Zero is a
+reproducible seed. The call seeds future native CPU and CUDA generators,
+including those used for output noise. It also works in CPU-only builds.
+To seed only the CUDA simulator, use
+``aihwkit.simulator.rpu_base.cuda.manual_seed``.
+
+For reproducible results, start a fresh process and keep the device,
+software and operation order the same. Generators receive seeds in
+initialization order, which can vary across threads. Calling
+``manual_seed`` again restarts seed generation for future generators.
+Existing generators continue from their current state.
+
+TorchTile uses PyTorch random number generators for its simulated noise.
+The PCM programming and drift noise models also use PyTorch random draws,
+even when used with native simulator tiles.
+
 Analog Tiles Overview
 ----------------------
 

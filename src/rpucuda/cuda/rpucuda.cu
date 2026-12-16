@@ -762,7 +762,7 @@ template <typename T> void RPUCudaSimple<T>::diffuseWeights() {
     dev_diffusion_nrnd_ = RPU::make_unique<CudaArray<float>>(
         &*rnd_diffusion_context_, (dev_weights_->getSize() + 31) / 32 * 32);
 
-    rnd_diffusion_context_->setRandomSeed(0);
+    rnd_diffusion_context_->setRandomSeed();
     rnd_diffusion_context_->randNormal(
         dev_diffusion_nrnd_->getData(), dev_diffusion_nrnd_->getSize());
   }

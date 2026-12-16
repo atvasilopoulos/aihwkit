@@ -9,8 +9,11 @@
 #include "utility_functions.h"
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <iostream>
 #include <memory>
+#include <mutex>
+#include <optional>
 
 #define DISABLE_SHARED_MUTEX 1
 
@@ -36,6 +39,32 @@ int64_t rpu_global_mem_counter = 0;
 std::mutex rpu_global_mem_counter_mutex;
 
 namespace RPU {
+
+namespace {
+std::mutex cuda_seed_mutex;
+std::optional<std::uint64_t> cuda_seed_state;
+
+unsigned long long nextCudaSeed() {
+  std::lock_guard<std::mutex> lock(cuda_seed_mutex);
+  if (!cuda_seed_state) {
+    return std::chrono::high_resolution_clock::now().time_since_epoch().count();
+  }
+
+  // Use SplitMix64 to seed cuRAND. Reusing the manual seed for every tile
+  // or resized state buffer would replay the same noise.
+  // Reference: https://prng.di.unimi.it/splitmix64.c
+  *cuda_seed_state += 0x9e3779b97f4a7c15ULL;
+  std::uint64_t seed = *cuda_seed_state;
+  seed = (seed ^ (seed >> 30)) * 0xbf58476d1ce4e5b9ULL;
+  seed = (seed ^ (seed >> 27)) * 0x94d049bb133111ebULL;
+  return seed ^ (seed >> 31);
+}
+} // namespace
+
+void setCudaManualSeed(unsigned long long seed) {
+  std::lock_guard<std::mutex> lock(cuda_seed_mutex);
+  cuda_seed_state = seed;
+}
 
 /*****************************************************/
 /*  states */
@@ -177,13 +206,7 @@ __global__ void kernelCurandSetupSameSeed(unsigned long long rseed, curandState_
 }
 
 void curandSetup(CudaArray<curandState_t> &dev_states, unsigned long long rseed, bool same_seed) {
-  unsigned long long seed = rseed;
-
-  if (rseed == 0) {
-    seed = (unsigned long long)std::chrono::high_resolution_clock::now().time_since_epoch().count();
-  } else {
-    seed = rseed;
-  }
+  const auto seed = rseed == 0 ? nextCudaSeed() : rseed;
   CudaContextPtr c = dev_states.getContext();
   int m = dev_states.getSize();
   int nthreads = c->getNThreads();
@@ -529,10 +552,11 @@ CudaContext::CudaContext(const CudaContext &other) {
   stream_id_ = other.stream_id_;
 
   if (other.rng_created_) {
-    this->createRandomGenerator();
+    // Give each copy its own seed instead of leaving cuRAND at its default.
+    this->setRandomSeed();
   }
 
-  // random states and buffers won't be copied. They will be created a new
+  // Per-thread random states and buffers are allocated on first use.
 
   DEBUG_ALL_OUT(
       "CudaContext copy constructed [but only first stream shared. New streams and event!].");
@@ -743,12 +767,7 @@ void CudaContext::setRandomSeed(unsigned long long rseed) {
     this->createRandomGenerator();
   }
 
-  unsigned long long seed = rseed;
-  if (rseed == 0) {
-    seed = (unsigned long long)std::chrono::high_resolution_clock::now().time_since_epoch().count();
-  } else {
-    seed = rseed;
-  }
+  const auto seed = rseed == 0 ? nextCudaSeed() : rseed;
   CURAND_CALL(curandSetStream(rng_, this->getStream()));
   CURAND_CALL(curandSetPseudoRandomGeneratorSeed(rng_, seed));
   this->synchronizeStream();
@@ -756,7 +775,7 @@ void CudaContext::setRandomSeed(unsigned long long rseed) {
 
 void CudaContext::randNormal(float *dev_array, int size, float mean, float stddev) {
   if (!rng_created_) {
-    setRandomSeed(0); // will create random generator on the fly
+    setRandomSeed();
   }
 
   if (stddev > 0) {
@@ -770,7 +789,7 @@ void CudaContext::randNormal(float *dev_array, int size, float mean, float stdde
 void CudaContext::randUniform(float *dev_array, int size) {
 
   if (!rng_created_) {
-    setRandomSeed(0);
+    setRandomSeed();
   }
   CURAND_CALL(curandSetStream(rng_, this->getStream()));
   CURAND_CALL(curandGenerateUniform(rng_, dev_array, size));

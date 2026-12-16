@@ -5,12 +5,37 @@
  */
 
 #include "rpu_base.h"
+#include "rng.h"
 #include "utility_functions.h"
+#include <stdexcept>
+
+#ifdef RPU_USE_CUDA
+#include "cuda_util.h"
+#endif
 
 namespace py = pybind11;
 
 PYBIND11_MODULE(rpu_base, m) {
   m.doc() = "Bindings for the RPU simulator.";
+
+  m.def(
+      "manual_seed",
+      [](unsigned long long seed) {
+        RPU::setCpuManualSeed(seed);
+#ifdef RPU_USE_CUDA
+        RPU::setCudaManualSeed(seed);
+#endif
+      },
+      py::arg("seed"),
+      R"pbdoc(
+    Seed future native CPU and CUDA simulator random generators.
+
+    Pass an integer from 0 through 2**64 - 1 before creating analog tiles.
+    Seed PyTorch separately. Existing random states are not reset.
+    Reproducibility requires the same device, software and generator
+    initialization order, including across threads. CPU-only builds seed
+    only the CPU simulator.
+    )pbdoc");
 
   // Devices module.
   auto m_devices = m.def_submodule("devices");
@@ -82,5 +107,25 @@ PYBIND11_MODULE(rpu_base, m) {
       },
       R"pbdoc(
     Return whether aihwkit was compiled with CUDA support.
+    )pbdoc");
+
+  m_cuda.def(
+      "manual_seed",
+      [](unsigned long long seed) {
+#ifdef RPU_USE_CUDA
+        RPU::setCudaManualSeed(seed);
+#else
+        (void)seed;
+        throw std::runtime_error("AIHWKit was built without CUDA support.");
+#endif
+      },
+      py::arg("seed"),
+      R"pbdoc(
+    Seed future native CUDA random generators in this process.
+
+    Pass an integer from 0 through 2**64 - 1 before creating analog tiles.
+    Existing CUDA random states are not reset. Seed PyTorch separately.
+    Reproducibility requires the same device, software and generator
+    initialization order, including across threads.
     )pbdoc");
 }

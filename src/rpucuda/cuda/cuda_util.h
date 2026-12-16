@@ -367,7 +367,8 @@ public:
   void createRandomGenerator();
   void randNormal(float *dev_array, int size, float mean = 0, float stddev = 1);
   void randUniform(float *dev_array, int size);
-  void setRandomSeed(unsigned long long rseed);
+  // Zero selects the next seed from the manual sequence, or the clock if unset.
+  void setRandomSeed(unsigned long long rseed = 0);
 
   template <typename T> T *getSharedBuffer(int id, size_t size);
   template <typename T> void releaseSharedBuffer(int id);
@@ -496,6 +497,9 @@ private:
 
 /****************************************************/
 void resetCuda(int gpu_id = -1);
+
+// Seed future native CUDA RNG initializations in this process.
+void setCudaManualSeed(unsigned long long seed);
 
 void curandSetup(CudaArray<curandState_t> &, unsigned long long rseed = 0, bool same_seed = false);
 void curandSetup(

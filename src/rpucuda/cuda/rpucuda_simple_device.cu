@@ -296,7 +296,7 @@ void SimpleRPUDeviceCuda<T>::driftWeights(T *weights, T time_since_last_call) {
 
 template <typename T> void SimpleRPUDeviceCuda<T>::initRndContext() {
   rnd_context_ = RPU::make_unique<CudaContext>(context_->getGPUId());
-  rnd_context_->setRandomSeed(0);
+  rnd_context_->setRandomSeed();
 }
 
 template <typename T> void SimpleRPUDeviceCuda<T>::initDiffusionRnd() {

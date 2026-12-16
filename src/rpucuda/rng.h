@@ -31,6 +31,8 @@ typedef int randomint_t;
 #define FIXED_LIST_SIZE_MSK 0x7FFF
 namespace RPU {
 
+void setCpuManualSeed(unsigned long long seed);
+
 static randomint_t g_seed;
 
 // Used to seed the generator.
@@ -81,6 +83,7 @@ public:
     swap(a.gauss_list_size_, b.gauss_list_size_);
     swap(a.seed_, b.seed_);
     swap(a.gauss_numbers_list_, b.gauss_numbers_list_);
+    swap(a.manual_engine_, b.manual_engine_);
   }
 
   void generateNewList();
@@ -89,30 +92,35 @@ public:
   void randomizeSeed();
   void setSeed(unsigned int seed);
 
-  FORCE_INLINE randomint_t sample() { return RANDFUN(); }
+  FORCE_INLINE randomint_t sample() {
+    if (manual_engine_) {
+      return std::uniform_int_distribution<randomint_t>(0, RPU_MAX_RAND_RANGE)(*manual_engine_);
+    }
+    return RANDFUN();
+  }
 
-  FORCE_INLINE T sampleUniform() { return (float)RANDFUN() / (float)RPU_MAX_RAND_RANGE; }
+  FORCE_INLINE T sampleUniform() { return (float)sample() / (float)RPU_MAX_RAND_RANGE; }
 
   FORCE_INLINE T sampleUniform(float min_max) {
-    return (((float)RANDFUN() / (float)RPU_MAX_RAND_RANGE) - 0.5f) * 2.0f * min_max;
+    return (((float)sample() / (float)RPU_MAX_RAND_RANGE) - 0.5f) * 2.0f * min_max;
   }
 
   FORCE_INLINE T sampleUniform(float min_value, float max_value) {
-    return (((float)RANDFUN() / (float)RPU_MAX_RAND_RANGE) * (max_value - min_value)) + min_value;
+    return (((float)sample() / (float)RPU_MAX_RAND_RANGE) * (max_value - min_value)) + min_value;
   }
 
   FORCE_INLINE T sampleGauss() {
 #ifdef RPU_USE_FASTRAND
 #ifdef RPU_USE_FASTMOD
-    return gauss_numbers_list_[RANDFUN()]; // assume 0x7FFF for list size
+    return gauss_numbers_list_[sample()]; // assume 0x7FFF for list size
 #else
-    return gauss_numbers_list_[RANDFUN() % gauss_list_size_];
+    return gauss_numbers_list_[sample() % gauss_list_size_];
 #endif
 #else
 #ifdef RPU_USE_FASTMOD
-    return gauss_numbers_list_[RANDFUN() & FIXED_LIST_SIZE_MSK];
+    return gauss_numbers_list_[sample() & FIXED_LIST_SIZE_MSK];
 #else
-    return gauss_numbers_list_[RANDFUN() % gauss_list_size_];
+    return gauss_numbers_list_[sample() % gauss_list_size_];
 #endif
 #endif
   }
@@ -121,6 +129,7 @@ private:
   int gauss_list_size_;
   unsigned int seed_;
   float *gauss_numbers_list_ = nullptr;
+  std::unique_ptr<std::mt19937> manual_engine_;
 };
 
 } // namespace RPU
